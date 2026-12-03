@@ -61,3 +61,73 @@ func TestBuildSwapRejectsMissingAmounts(t *testing.T) {
 		t.Fatal("expected an error for missing amounts")
 	}
 }
+
+func TestBuildRouteSwapShape(t *testing.T) {
+	usdc := entities.MustToken(1, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "USDC", "USD Coin", 6)
+	dai := entities.MustToken(1, "0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", "Dai Stablecoin", 18)
+	usdt := entities.MustToken(1, "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", "Tether USD", 6)
+
+	first, err := entities.NewPool(usdc, dai, 100, 1, entities.AddressZero,
+		mathx.GetSqrtRatioAtTick(-276324), big.NewInt(1e17), -276324)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := entities.NewPool(dai, usdt, 3000, 60, entities.AddressZero,
+		mathx.GetSqrtRatioAtTick(-276297), big.NewInt(1e17), -276297)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mp, plan, err := uniswapv4sdk.BuildRouteSwap(uniswapv4sdk.Route{
+		Pools:        []*entities.Pool{first, second},
+		Input:        usdc,
+		AmountIn:     big.NewInt(100_000_000),
+		AmountOutMin: big.NewInt(0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plan.ActionsHex(); got != "0x070c0f" {
+		t.Fatalf("unexpected actions %s", got)
+	}
+	if want := "0x" + hex(router.ExecuteNoDeadlineSelector()); mp.Calldata[:10] != want {
+		t.Fatalf("unexpected execute selector %s, want %s", mp.Calldata[:10], want)
+	}
+}
+
+func TestBuildRouteSwapRejectsBrokenChain(t *testing.T) {
+	usdc := entities.MustToken(1, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "USDC", "USD Coin", 6)
+	dai := entities.MustToken(1, "0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", "Dai Stablecoin", 18)
+	weth := entities.MustToken(1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", "WETH", "Wrapped Ether", 18)
+
+	first, err := entities.NewPool(usdc, dai, 100, 1, entities.AddressZero,
+		mathx.GetSqrtRatioAtTick(0), big.NewInt(1), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second pool does not contain DAI, so the route cannot continue.
+	second, err := entities.NewPool(weth, usdc, 500, 10, entities.AddressZero,
+		mathx.GetSqrtRatioAtTick(0), big.NewInt(1), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := uniswapv4sdk.BuildRouteSwap(uniswapv4sdk.Route{
+		Pools:        []*entities.Pool{first, second},
+		Input:        usdc,
+		AmountIn:     big.NewInt(1),
+		AmountOutMin: big.NewInt(0),
+	}); err == nil {
+		t.Fatal("expected an error for a route whose pools do not chain")
+	}
+}
+
+func TestBuildRouteSwapRejectsEmptyRoute(t *testing.T) {
+	if _, _, err := uniswapv4sdk.BuildRouteSwap(uniswapv4sdk.Route{
+		Input:        entities.Ether,
+		AmountIn:     big.NewInt(1),
+		AmountOutMin: big.NewInt(0),
+	}); err == nil {
+		t.Fatal("expected an error for a route with no pools")
+	}
+}

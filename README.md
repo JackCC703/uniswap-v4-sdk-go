@@ -31,6 +31,7 @@ router commands are in progress. See [Roadmap](#roadmap).
 | v4 actions + `abi.encode(bytes,bytes[])` | `planner` | 5 full plans |
 | Universal Router command envelope | `router` | 5 envelopes |
 | Whole swap request | `BuildSwap` | 1 full calldata (2122 hex chars) |
+| Multi-hop route | `BuildRouteSwap` | 2-hop calldata, UR 2.0 and 2.1.1 |
 | Execution on a mainnet fork | `forktest` | 100 USDC → WETH, real PoolManager |
 
 ## Usage
@@ -60,6 +61,23 @@ from it through Permit2, and `TAKE_ALL` pays the output back to it. There is no
 recipient parameter to set, in this SDK or in the v4 action itself — send from
 the address that should receive the output.
 
+A two-hop route, USDC → DAI → USDT, is the same call with the pools in order:
+
+```go
+mp, plan, err := uniswapv4sdk.BuildRouteSwap(uniswapv4sdk.Route{
+    Pools:        []*entities.Pool{usdcDai, daiUsdt},
+    Input:        usdc,
+    AmountIn:     big.NewInt(100_000_000),
+    AmountOutMin: big.NewInt(0),
+})
+```
+
+The pools must chain — each one's far side is the next one's input — and
+`BuildRouteSwap` rejects a route where they do not. There is no direction flag:
+the router derives each hop's direction from the currencies in the path. Each
+`PathKey` carries the currency that hop produces, the pool's fee, tick spacing
+and hooks, and empty hook data.
+
 Building the action bundle by hand, for anything the one-call helper does not
 cover:
 
@@ -82,7 +100,9 @@ Routing details worth knowing:
   sentinel — not "zero amount".
 - Universal Router 2.1.1 and later add `minHopPriceX36` to the swap structs.
   `planner.Version` / `Swap.RouterVersion` selects the ABI; the default `2.0`
-  matches routers deployed before that change.
+  matches routers deployed before that change. On a route the field is one
+  price limit per pool (`Route.MinHopPriceX36`), and it is only encoded from
+  2.1.1 on.
 - A V4_SWAP command input is the finalized v4 plan itself, not an ABI-wrapped
   one. `RoutePlanner.AddV4Swap` does this for you.
 
@@ -92,6 +112,10 @@ Routing details worth knowing:
 package. `vectors/` decodes each recorded plan and re-encodes it with the Go
 encoder, then compares the result byte for byte — so both the per-action
 parameter encoding and the outer `(bytes, bytes[])` layout are covered.
+
+`testdata/route_calldata.json` covers a two-hop `SWAP_EXACT_IN` route the same
+way, under both router ABIs. Its `path` is a dynamic array of dynamic structs,
+so it exercises the nested head layout a single swap does not.
 
 `testdata/swap_calldata.json` closes a gap those vectors cannot: replaying
 recorded parameters through the encoder only proves the two agree, not that the
@@ -144,7 +168,8 @@ addresses in the test are mainnet constants and need updating if that happens.
 - [ ] Quoting: `StateView` / lens reads over `eth_call`, multi-pool routes
 - [ ] Positions: `MINT_POSITION`, `INCREASE_LIQUIDITY`, `DECREASE_LIQUIDITY`,
       `BURN_POSITION` via PositionManager, Permit2
-- [ ] `SWAP_EXACT_IN` / `SWAP_EXACT_OUT` multi-hop route encoding
+- [x] `SWAP_EXACT_IN` multi-hop route encoding (`BuildRouteSwap`, UR 2.0/2.1.1)
+- [ ] `SWAP_EXACT_OUT` / multi-hop exact-output encoding
 - [ ] Decoder: parse an existing execute() payload back into a plan
 
 ## License

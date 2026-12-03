@@ -79,3 +79,53 @@ func TestDynamicTupleOffsetsAreRelativeToTheirBlock(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+func TestParseKeepsArraySuffixBeforeFieldName(t *testing.T) {
+	// The suffix is what used to be dropped: "(...)[] path" parsed as a bare
+	// tuple, so the encoder saw five members where the caller passed a slice.
+	cases := []struct {
+		in       string
+		arrayLen int
+		members  int
+	}{
+		{"(uint256,bytes)[] path", -1, 2},
+		{"(uint256,bytes)[2] pair", 2, 2},
+		{"uint256[] xs", -1, 0},
+		{"uint256[3] xs", 3, 0},
+		{"address to", 0, 0},
+	}
+	for _, c := range cases {
+		got, err := Parse(c.in)
+		if err != nil {
+			t.Fatalf("%q: %v", c.in, err)
+		}
+		if got.ArrayLen != c.arrayLen {
+			t.Errorf("%q: array len %d, want %d", c.in, got.ArrayLen, c.arrayLen)
+		}
+		if c.arrayLen != 0 && len(got.Tuple) != 1 {
+			t.Errorf("%q: array element missing", c.in)
+		}
+		if c.arrayLen == 0 && len(got.Tuple) != c.members {
+			t.Errorf("%q: %d members, want %d", c.in, len(got.Tuple), c.members)
+		}
+		if c.arrayLen != 0 && len(got.Tuple[0].Tuple) != c.members {
+			t.Errorf("%q: %d element members, want %d", c.in, len(got.Tuple[0].Tuple), c.members)
+		}
+	}
+}
+
+func TestEncodeFixedArrayOfTuples(t *testing.T) {
+	// A fixed array of static tuples is inline: two pairs, four words, no head
+	// entries and no length prefix.
+	got := encodeHex(t, []string{"(uint256,uint256)[2] pair"},
+		[]any{[]any{big.NewInt(1), big.NewInt(2)}, []any{big.NewInt(3), big.NewInt(4)}},
+	)
+	want := "" +
+		"0000000000000000000000000000000000000000000000000000000000000001" +
+		"0000000000000000000000000000000000000000000000000000000000000002" +
+		"0000000000000000000000000000000000000000000000000000000000000003" +
+		"0000000000000000000000000000000000000000000000000000000000000004"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

@@ -25,6 +25,7 @@ npm install --silent \
 cp "$here/gencalldata.js" ./gencalldata.js
 mkdir -p testdata
 node gencalldata.js
-cp testdata/swap_calldata.json "$repo/testdata/swap_calldata.json"
+cp testdata/swap_calldata.json testdata/route_calldata.json "$repo/testdata/"
 
 echo "wrote $repo/testdata/swap_calldata.json"
+echo "wrote $repo/testdata/route_calldata.json"

@@ -58,22 +58,31 @@ func (t Type) IsDynamic() bool {
 
 // Parse parses an ABI type string such as
 // "(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)".
-// Field names are accepted and ignored.
+//
+// Field names are accepted and ignored, and array suffixes survive them:
+// "(address a,uint256 b)[] path" is a dynamic array of two-member tuples, not a
+// tuple with a stray field name.
 func Parse(s string) (Type, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return Type{}, fmt.Errorf("abi: empty type")
 	}
-	if strings.HasSuffix(s, "[]") {
-		inner, err := Parse(strings.TrimSuffix(s, "[]"))
-		if err != nil {
-			return Type{}, err
-		}
-		return Type{Tuple: []Type{inner}, ArrayLen: -1}, nil
+
+	core, rest, err := splitTypeSuffix(s)
+	if err != nil {
+		return Type{}, err
 	}
+	t, err := parseCore(core)
+	if err != nil {
+		return Type{}, err
+	}
+	return applySuffix(t, rest)
+}
+
+// splitTypeSuffix separates the type itself from an array suffix and/or field
+// name: "(a,b)[] path" -> core "(a,b)", rest "[] path".
+func splitTypeSuffix(s string) (core, rest string, err error) {
 	if strings.HasPrefix(s, "(") {
-		// A tuple may be followed by a field name (ethers' "(address a,...) x")
-		// and/or an array suffix; find the matching close paren first.
 		depth, end := 0, -1
 		for i, r := range s {
 			switch r {
@@ -90,14 +99,56 @@ func Parse(s string) (Type, error) {
 			}
 		}
 		if end < 0 {
+			return "", "", fmt.Errorf("abi: unterminated tuple %q", s)
+		}
+		return s[:end+1], s[end+1:], nil
+	}
+	if i := strings.IndexByte(s, '['); i >= 0 {
+		return s[:i], s[i:], nil
+	}
+	if i := strings.IndexByte(s, ' '); i >= 0 {
+		return s[:i], s[i+1:], nil
+	}
+	return s, "", nil
+}
+
+// applySuffix wraps a type in the array suffix at the start of rest, ignoring a
+// trailing field name.
+func applySuffix(t Type, rest string) (Type, error) {
+	rest = strings.TrimSpace(rest)
+	// A field name may follow the suffix, as in "[] path".
+	if i := strings.IndexByte(rest, ' '); i >= 0 {
+		name := strings.TrimSpace(rest[i+1:])
+		if name == "" || strings.ContainsAny(name, "()[]") {
+			return Type{}, fmt.Errorf("abi: unexpected %q", rest)
+		}
+		rest = strings.TrimSpace(rest[:i])
+	}
+	if rest == "" || rest[0] != '[' {
+		// Nothing left but a field name, which is ignored.
+		return t, nil
+	}
+	if len(rest) < 2 || rest[0] != '[' || rest[len(rest)-1] != ']' {
+		return Type{}, fmt.Errorf("abi: unexpected %q", rest)
+	}
+	body := rest[1 : len(rest)-1]
+	if body == "" {
+		return Type{Tuple: []Type{t}, ArrayLen: -1}, nil
+	}
+	var n int
+	if _, err := fmt.Sscanf(body, "%d", &n); err != nil || n <= 0 {
+		return Type{}, fmt.Errorf("abi: bad array length %q", body)
+	}
+	return Type{Tuple: []Type{t}, ArrayLen: n}, nil
+}
+
+// parseCore parses a type with no array suffix and no field name.
+func parseCore(s string) (Type, error) {
+	if strings.HasPrefix(s, "(") {
+		if !strings.HasSuffix(s, ")") {
 			return Type{}, fmt.Errorf("abi: unterminated tuple %q", s)
 		}
-		if rest := strings.TrimSpace(s[end+1:]); rest != "" {
-			// e.g. " poolKey" (ignored) or "[]" (handled by the suffix check above)
-			s = s[:end+1]
-		}
-		body := s[1 : len(s)-1]
-		comps, err := splitTuple(body)
+		comps, err := splitTuple(s[1 : len(s)-1])
 		if err != nil {
 			return Type{}, err
 		}
@@ -110,15 +161,6 @@ func Parse(s string) (Type, error) {
 			out.Tuple = append(out.Tuple, ct)
 		}
 		return out, nil
-	}
-
-	// strip a trailing field name, e.g. "address currency0"
-	if i := strings.IndexByte(s, ' '); i >= 0 {
-		name := strings.TrimSpace(s[i+1:])
-		base := strings.TrimSpace(s[:i])
-		if name != "" && !strings.ContainsAny(name, "()") {
-			s = base
-		}
 	}
 
 	switch {

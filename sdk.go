@@ -106,6 +106,107 @@ func BuildSwap(s Swap) (router.MethodParameters, *planner.Plan, error) {
 	return mp, plan, nil
 }
 
+// Route describes an exact-input swap across one or more pools, in order.
+//
+// The pools must chain: the output currency of each one is the input of the
+// next, which is what the router's path encoding assumes. Unlike a single-pool
+// swap there is no direction field — the router works each hop's direction out
+// from the currencies in the path.
+type Route struct {
+	// Pools are in swap order.
+	Pools []*entities.Pool
+	// Input is the currency entering the first pool.
+	Input entities.Currency
+	// AmountIn is the exact input amount, in Input's base units.
+	AmountIn *big.Int
+	// AmountOutMin is the slippage floor, in the last pool's output units.
+	AmountOutMin *big.Int
+	// MinHopPriceX36 is the per-hop price limit, one entry per pool. Only
+	// encoded for UR 2.1.1 and later; nil means no limit.
+	MinHopPriceX36 []*big.Int
+	// RouterVersion selects the swap struct ABI; zero means UR 2.0.
+	RouterVersion planner.URVersion
+}
+
+// BuildRouteSwap returns Universal Router execute() calldata for a route, plus
+// the v4 plan it encoded.
+//
+// The action sequence is SWAP_EXACT_IN, SETTLE_ALL, TAKE_ALL — the same one the
+// TS SDK emits for a multi-hop trade. Every hop's PathKey carries the currency
+// that hop produces, its pool's fee, tick spacing and hooks, and empty hook
+// data, which is what @uniswap/v4-sdk's encodeRouteToPath produces.
+func BuildRouteSwap(r Route) (router.MethodParameters, *planner.Plan, error) {
+	if len(r.Pools) == 0 {
+		return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: route needs at least one pool")
+	}
+	if r.Input == nil {
+		return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: route input currency is required")
+	}
+	if r.AmountIn == nil || r.AmountOutMin == nil {
+		return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: amounts are required")
+	}
+	if r.RouterVersion == "" {
+		r.RouterVersion = planner.V2_0
+	}
+	if len(r.MinHopPriceX36) != 0 && len(r.MinHopPriceX36) != len(r.Pools) {
+		return router.MethodParameters{}, nil, fmt.Errorf(
+			"uniswapv4sdk: %d minHopPriceX36 values for %d pools", len(r.MinHopPriceX36), len(r.Pools))
+	}
+
+	cur := r.Input
+	path := make([]planner.PathKey, 0, len(r.Pools))
+	for i, p := range r.Pools {
+		if p == nil {
+			return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: route pool %d is nil", i)
+		}
+		if !p.Involves(cur) {
+			return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: route pool %d (%s/%s) does not contain %s",
+				i, p.Currency0.Symbol(), p.Currency1.Symbol(), cur.Symbol())
+		}
+		next := p.Currency1
+		if next.Address() == cur.Address() {
+			next = p.Currency0
+		}
+		if next.Address() == cur.Address() {
+			return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: route pool %d has the same currency on both sides", i)
+		}
+		path = append(path, planner.PathKey{
+			IntermediateCurrency: addressOf(next),
+			Fee:                  p.Fee,
+			TickSpacing:          p.TickSpacing,
+			Hooks:                p.Hooks,
+		})
+		cur = next
+	}
+
+	plan := planner.NewPlan(r.RouterVersion)
+	if err := plan.AddSwapExactIn(planner.SwapExactInParams{
+		CurrencyIn:       addressOf(r.Input),
+		Path:             path,
+		MinHopPriceX36:   r.MinHopPriceX36,
+		AmountIn:         r.AmountIn,
+		AmountOutMinimum: r.AmountOutMin,
+	}); err != nil {
+		return router.MethodParameters{}, nil, err
+	}
+	if err := plan.AddSettleAll(addressOf(r.Input), r.AmountIn); err != nil {
+		return router.MethodParameters{}, nil, err
+	}
+	if err := plan.AddTakeAll(addressOf(cur), big.NewInt(0)); err != nil {
+		return router.MethodParameters{}, nil, err
+	}
+
+	rp := router.NewRoutePlanner()
+	if err := rp.AddV4Swap(plan); err != nil {
+		return router.MethodParameters{}, nil, err
+	}
+	mp, err := rp.Execute(nil)
+	if err != nil {
+		return router.MethodParameters{}, nil, err
+	}
+	return mp, plan, nil
+}
+
 func addressOf(c entities.Currency) string {
 	if c.IsNative() {
 		return entities.AddressZero
