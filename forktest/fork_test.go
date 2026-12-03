@@ -29,6 +29,7 @@ import (
 	sdk "github.com/JackCC703/uniswap-v4-sdk-go"
 	"github.com/JackCC703/uniswap-v4-sdk-go/abi"
 	"github.com/JackCC703/uniswap-v4-sdk-go/entities"
+	"github.com/JackCC703/uniswap-v4-sdk-go/positions"
 	"github.com/JackCC703/uniswap-v4-sdk-go/router"
 )
 
@@ -143,6 +144,82 @@ func TestForkSwapExactOut(t *testing.T) {
 		t.Fatalf("USDC spent = %s, want 0 < spent <= %d", spent, amountInMaximum)
 	}
 	t.Logf("tx %s: spent %s USDC, received %s WETH", hash, spent, got)
+}
+
+// TestForkMintPosition mints a single-sided USDC position through the deployed
+// PositionManager. The range sits above the current tick, so the mint spends
+// only currency0 (USDC) and the assertion can be an exact bound on one token.
+func TestForkMintPosition(t *testing.T) {
+	c, pool := setupFork(t)
+
+	const liquidity = "1000000000000" // 1e12: roughly 1.8 USDC across the range
+	liq, ok := new(big.Int).SetString(liquidity, 10)
+	if !ok {
+		t.Fatal("bad liquidity")
+	}
+	pos, err := entities.NewPosition(pool, 204000, 205000, liq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxUint := new(big.Int).Lsh(big.NewInt(1), 256)
+	maxUint.Sub(maxUint, big.NewInt(1))
+	max160 := new(big.Int).Lsh(big.NewInt(1), 160)
+	max160.Sub(max160, big.NewInt(1))
+	max48 := new(big.Int).Lsh(big.NewInt(1), 48)
+	max48.Sub(max48, big.NewInt(1))
+
+	// PositionManager pays through Permit2, so the holder needs both the ERC-20
+	// allowance to Permit2 and the Permit2 allowance to the manager.
+	pm := positions.MainnetPositionManager
+	if err := c.transact(t, whale, usdcAddr,
+		encodeCall("approve(address,uint256)", []string{"address", "uint256"},
+			[]any{addr(permit2Addr), maxUint}...), nil, "usdc->permit2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.transact(t, whale, permit2Addr,
+		encodeCall("approve(address,address,uint160,uint48)", []string{"address", "address", "uint160", "uint48"},
+			[]any{addr(usdcAddr), addr(pm), max160, max48}...), nil, "permit2->positionmanager"); err != nil {
+		t.Fatal(err)
+	}
+
+	slippage := big.NewRat(5, 1000)
+	amount0Max, _ := pos.MintAmountsWithSlippage(slippage)
+	call, err := positions.BuildMint(positions.MintParams{
+		Position:  pos,
+		Recipient: whale,
+		Slippage:  slippage,
+		Deadline:  big.NewInt(time.Now().Add(time.Hour).Unix()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("mint calldata: %s", call.Calldata[:20])
+
+	nftsBefore := c.erc721Balance(t, pm, whale)
+	usdcBefore := c.erc20Balance(t, usdcAddr, whale)
+
+	if _, err := c.rpc("eth_call", map[string]string{
+		"from": whale, "to": pm, "data": mustHex(call.Calldata),
+	}, "latest"); err != nil {
+		t.Fatalf("mint simulation: %v", err)
+	}
+	hash, err := c.send(whale, pm, mustHex(call.Calldata), nil)
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if err := c.waitReceipt(hash); err != nil {
+		t.Fatalf("mint reverted: %v", err)
+	}
+
+	spent := new(big.Int).Sub(usdcBefore, c.erc20Balance(t, usdcAddr, whale))
+	nftsAfter := c.erc721Balance(t, pm, whale)
+	if nftsAfter.Cmp(new(big.Int).Add(nftsBefore, big.NewInt(1))) != 0 {
+		t.Fatalf("position NFTs %s -> %s, want one new token", nftsBefore, nftsAfter)
+	}
+	if spent.Sign() <= 0 || spent.Cmp(amount0Max) > 0 {
+		t.Fatalf("USDC spent = %s, want 0 < spent <= %s", spent, amount0Max)
+	}
+	t.Logf("tx %s: minted with %s USDC, cap %s", hash, spent, amount0Max)
 }
 
 // setupFork starts an anvil fork, builds the WETH/USDC pool from mainnet state,
@@ -405,7 +482,27 @@ func (c *client) call(to string, data []byte) ([]byte, error) {
 	return fromHex(s)
 }
 
+func mustCall(t *testing.T, c *client, to string, data []byte) []byte {
+	t.Helper()
+	out, err := c.call(to, data)
+	if err != nil {
+		t.Fatalf("call %s: %v", to, err)
+	}
+	return out
+}
+
 func (c *client) erc20Balance(t *testing.T, token, holder string) *big.Int {
+	t.Helper()
+	out, err := c.call(token, encodeCall("balanceOf(address)", []string{"address"}, addr(holder)))
+	if err != nil {
+		t.Fatalf("balanceOf %s: %v", token, err)
+	}
+	return new(big.Int).SetBytes(out)
+}
+
+// erc721Balance reads balanceOf on an NFT contract, which shares the selector
+// with ERC-20.
+func (c *client) erc721Balance(t *testing.T, token, holder string) *big.Int {
 	t.Helper()
 	out, err := c.call(token, encodeCall("balanceOf(address)", []string{"address"}, addr(holder)))
 	if err != nil {
