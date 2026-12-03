@@ -57,6 +57,99 @@ const (
 )
 
 func TestForkSwap(t *testing.T) {
+	c, pool := setupFork(t)
+
+	const amountIn = 100_000_000 // 100 USDC
+	mp, plan, err := sdk.BuildSwap(sdk.Swap{
+		Pool:         pool,
+		ZeroForOne:   true, // USDC in, WETH out
+		AmountIn:     big.NewInt(amountIn),
+		AmountOutMin: big.NewInt(0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("plan: %s", plan.ActionsHex())
+	t.Logf("router calldata: %s", mp.Calldata)
+
+	usdcBefore := c.erc20Balance(t, usdcAddr, whale)
+	wethBefore := c.erc20Balance(t, wethAddr, whale)
+
+	hash, err := c.send(whale, routerAddr, mustHex(mp.Calldata), nil)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if err := c.waitReceipt(hash); err != nil {
+		t.Fatalf("execute reverted: %v", err)
+	}
+
+	usdcAfter := c.erc20Balance(t, usdcAddr, whale)
+	wethAfter := c.erc20Balance(t, wethAddr, whale)
+
+	spent := new(big.Int).Sub(usdcBefore, usdcAfter)
+	got := new(big.Int).Sub(wethAfter, wethBefore)
+
+	if spent.Cmp(big.NewInt(amountIn)) != 0 {
+		t.Fatalf("USDC spent = %s, want %d", spent, amountIn)
+	}
+	if got.Sign() <= 0 {
+		t.Fatalf("WETH received = %s, want > 0", got)
+	}
+	t.Logf("tx %s: spent %s USDC, received %s WETH", hash, spent, got)
+}
+
+// TestForkSwapExactOut asks for an exact amount of WETH and lets the router
+// work out the USDC cost. SETTLE_ALL is bounded by amountInMaximum, so the
+// assertion is a range: the exact output, paid within the cap.
+func TestForkSwapExactOut(t *testing.T) {
+	c, pool := setupFork(t)
+
+	const (
+		amountOut       = 63_100_000_000_000_000 // 0.0631 WETH
+		amountInMaximum = 110_000_000            // 110 USDC
+	)
+	mp, plan, err := sdk.BuildSwapExactOut(sdk.SwapExactOut{
+		Pool:            pool,
+		ZeroForOne:      true, // USDC in, WETH out
+		AmountOut:       big.NewInt(amountOut),
+		AmountInMaximum: big.NewInt(amountInMaximum),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("plan: %s", plan.ActionsHex())
+
+	usdcBefore := c.erc20Balance(t, usdcAddr, whale)
+	wethBefore := c.erc20Balance(t, wethAddr, whale)
+
+	hash, err := c.send(whale, routerAddr, mustHex(mp.Calldata), nil)
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if err := c.waitReceipt(hash); err != nil {
+		t.Fatalf("execute reverted: %v", err)
+	}
+
+	usdcAfter := c.erc20Balance(t, usdcAddr, whale)
+	wethAfter := c.erc20Balance(t, wethAddr, whale)
+
+	spent := new(big.Int).Sub(usdcBefore, usdcAfter)
+	got := new(big.Int).Sub(wethAfter, wethBefore)
+
+	if got.Cmp(big.NewInt(amountOut)) != 0 {
+		t.Fatalf("WETH received = %s, want exactly %d", got, amountOut)
+	}
+	if spent.Sign() <= 0 || spent.Cmp(big.NewInt(amountInMaximum)) > 0 {
+		t.Fatalf("USDC spent = %s, want 0 < spent <= %d", spent, amountInMaximum)
+	}
+	t.Logf("tx %s: spent %s USDC, received %s WETH", hash, spent, got)
+}
+
+// setupFork starts an anvil fork, builds the WETH/USDC pool from mainnet state,
+// and prepares the impersonated holder with gas and approvals for both swap
+// shapes.
+func setupFork(t *testing.T) (*client, *entities.Pool) {
+	t.Helper()
 	forkURL := os.Getenv("FORK_RPC_URL")
 	if forkURL == "" {
 		t.Skip("set FORK_RPC_URL to a mainnet RPC to run the fork test")
@@ -87,19 +180,6 @@ func TestForkSwap(t *testing.T) {
 	if pool.Key().Currency0 != usdcAddr || pool.Key().Currency1 != wethAddr {
 		t.Fatalf("pool sorted unexpectedly: %s / %s", pool.Key().Currency0, pool.Key().Currency1)
 	}
-
-	const amountIn = 100_000_000 // 100 USDC
-	mp, plan, err := sdk.BuildSwap(sdk.Swap{
-		Pool:         pool,
-		ZeroForOne:   true, // USDC in, WETH out
-		AmountIn:     big.NewInt(amountIn),
-		AmountOutMin: big.NewInt(0),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("plan: %s", plan.ActionsHex())
-	t.Logf("router calldata: %s", mp.Calldata)
 
 	// Fund gas and let the test act as the holder.
 	if err := c.impersonate(whale); err != nil {
@@ -142,30 +222,7 @@ func TestForkSwap(t *testing.T) {
 		}
 	}
 
-	usdcBefore := c.erc20Balance(t, usdcAddr, whale)
-	wethBefore := c.erc20Balance(t, wethAddr, whale)
-
-	hash, err := c.send(whale, routerAddr, mustHex(mp.Calldata), nil)
-	if err != nil {
-		t.Fatalf("execute: %v", err)
-	}
-	if err := c.waitReceipt(hash); err != nil {
-		t.Fatalf("execute reverted: %v", err)
-	}
-
-	usdcAfter := c.erc20Balance(t, usdcAddr, whale)
-	wethAfter := c.erc20Balance(t, wethAddr, whale)
-
-	spent := new(big.Int).Sub(usdcBefore, usdcAfter)
-	got := new(big.Int).Sub(wethAfter, wethBefore)
-
-	if spent.Cmp(big.NewInt(amountIn)) != 0 {
-		t.Fatalf("USDC spent = %s, want %d", spent, amountIn)
-	}
-	if got.Sign() <= 0 {
-		t.Fatalf("WETH received = %s, want > 0", got)
-	}
-	t.Logf("tx %s: spent %s USDC, received %s WETH", hash, spent, got)
+	return c, pool
 }
 
 // startAnvil forks forkURL on a free local port and returns a client for it.

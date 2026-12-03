@@ -33,7 +33,7 @@ router commands are in progress. See [Roadmap](#roadmap).
 | Whole swap request | `BuildSwap` | 1 full calldata (2122 hex chars) |
 | Multi-hop route | `BuildRouteSwap` | 2-hop calldata, UR 2.0 and 2.1.1 |
 | Exact-output swap and route | `BuildSwapExactOut`, `BuildRouteSwapExactOut` | single + 2-hop calldata, UR 2.0 and 2.1.1 |
-| Execution on a mainnet fork | `forktest` | 100 USDC → WETH, real PoolManager |
+| Execution on a mainnet fork | `forktest` | 100 USDC → WETH exact-in, 0.0631 WETH exact-out |
 
 ## Usage
 
@@ -170,8 +170,10 @@ Encoding parity still assumes the reference is right about the *semantics* of
 what it encodes. `forktest/` removes that assumption: it starts `anvil` against
 an Ethereum mainnet RPC, impersonates an existing USDC holder, funds gas, and
 submits the calldata this SDK produced to the real Universal Router and
-PoolManager. The swap settles on the fork, and the test asserts the exact input
-and a nonzero output.
+PoolManager. Two swaps run: an exact-input swap (`TestForkSwap`, which asserts
+the exact input and a nonzero output) and an exact-output swap
+(`TestForkSwapExactOut`, which asserts the exact output and an input within the
+maximum).
 
 ```sh
 FORK_RPC_URL=https://eth.drpc.org go test ./forktest -v
