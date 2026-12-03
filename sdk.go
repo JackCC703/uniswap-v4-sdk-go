@@ -45,8 +45,6 @@ type Swap struct {
 	AmountIn *big.Int
 	// AmountOutMin is the slippage floor, in the output currency's base units.
 	AmountOutMin *big.Int
-	// Recipient receives the output and pays the input.
-	Recipient string
 	// HookData is appended to the swap action; nil for hooks that take none.
 	HookData []byte
 	// RouterVersion selects the swap struct ABI. Zero value means UR 2.0, which
@@ -59,6 +57,11 @@ type Swap struct {
 //
 // The action sequence is SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL — the same
 // sequence the TS SDK's V4Planner emits, so the calldata matches byte for byte.
+//
+// Both sides of the swap belong to the transaction sender: SETTLE_ALL pulls the
+// input from it through Permit2, and TAKE_ALL has no recipient, so the output is
+// paid to it as well. Send the transaction from the address that should end up
+// with the output.
 func BuildSwap(s Swap) (router.MethodParameters, *planner.Plan, error) {
 	if s.Pool == nil {
 		return router.MethodParameters{}, nil, fmt.Errorf("uniswapv4sdk: nil pool")

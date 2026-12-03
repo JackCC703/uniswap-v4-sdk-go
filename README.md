@@ -30,6 +30,8 @@ router commands are in progress. See [Roadmap](#roadmap).
 | ABI encoding (tuples, dynamic arrays, signed ints) | `abi` | 5 encodings |
 | v4 actions + `abi.encode(bytes,bytes[])` | `planner` | 5 full plans |
 | Universal Router command envelope | `router` | 5 envelopes |
+| Whole swap request | `BuildSwap` | 1 full calldata (2122 hex chars) |
+| Execution on a mainnet fork | `forktest` | 100 USDC → WETH, real PoolManager |
 
 ## Usage
 
@@ -48,11 +50,15 @@ mp, plan, err := uniswapv4sdk.BuildSwap(uniswapv4sdk.Swap{
     ZeroForOne:   true,
     AmountIn:     big.NewInt(1e15),
     AmountOutMin: big.NewInt(2_000_000),
-    Recipient:    me,
 })
 // mp.Calldata -> Universal Router execute(bytes,bytes[])
 // mp.Value    -> msg.value to send
 ```
+
+The transaction sender is both payer and recipient: `SETTLE_ALL` pulls the input
+from it through Permit2, and `TAKE_ALL` pays the output back to it. There is no
+recipient parameter to set, in this SDK or in the v4 action itself — send from
+the address that should receive the output.
 
 Building the action bundle by hand, for anything the one-call helper does not
 cover:
@@ -87,18 +93,49 @@ package. `vectors/` decodes each recorded plan and re-encodes it with the Go
 encoder, then compares the result byte for byte — so both the per-action
 parameter encoding and the outer `(bytes, bytes[])` layout are covered.
 
+`testdata/swap_calldata.json` closes a gap those vectors cannot: replaying
+recorded parameters through the encoder only proves the two agree, not that the
+reference is right about the layout. It holds the calldata the TS SDKs produce
+for a whole swap — pool key, plan, `V4_SWAP` and the `execute()` envelope — and
+`BuildSwap` has to reproduce it from scratch. That is what catches a head-size
+mistake, such as a static tuple counted as one word instead of one per member.
+
 Regenerate after a dependency bump:
 
 ```sh
 ./scripts/genvectors.sh
+./scripts/gencalldata.sh
 ```
 
 Review the diff before committing it: the fixtures are only useful if they are
-actually reference output.
+actually reference output. `gencalldata.sh` pins its SDK versions; change the
+pins deliberately, in the same commit as the fixture they regenerate.
 
 ```sh
 go test ./...
 ```
+
+## Execution
+
+Encoding parity still assumes the reference is right about the *semantics* of
+what it encodes. `forktest/` removes that assumption: it starts `anvil` against
+an Ethereum mainnet RPC, impersonates an existing USDC holder, funds gas, and
+submits the calldata this SDK produced to the real Universal Router and
+PoolManager. The swap settles on the fork, and the test asserts the exact input
+and a nonzero output.
+
+```sh
+FORK_RPC_URL=https://eth.drpc.org go test ./forktest -v
+```
+
+It skips unless `FORK_RPC_URL` is set, and needs `anvil` on `PATH`. No key or
+funds are involved: the fork is local and throwaway. The RPC has to serve
+archive-free `anvil` state and the standard anvil methods; providers that gate
+`anvil_setBalance` behind a token will not work.
+
+The test runs at whatever block the RPC returns, so a sudden revert usually
+means mainnet moved rather than that the encoding broke. The pool and holder
+addresses in the test are mainnet constants and need updating if that happens.
 
 ## Roadmap
 

@@ -33,7 +33,6 @@ func TestBuildSwapShape(t *testing.T) {
 		ZeroForOne:   true,
 		AmountIn:     big.NewInt(1e15),
 		AmountOutMin: big.NewInt(2000000),
-		Recipient:    "0x0000000000000000000000000000000000000002",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -193,15 +193,17 @@ func Encode(types []Type, values []any) ([]byte, error) {
 		return nil, fmt.Errorf("abi: %d types for %d values", len(types), len(values))
 	}
 	var head, tail []byte
-	headSize := 32 * len(types)
+	// Offsets are measured from the start of the parameters block, i.e. past the
+	// whole head, plus whatever tail has accumulated. A static tuple occupies
+	// one word per member, not one word for the tuple, so the head size is the
+	// sum of each type's head width.
+	headSize := 32 * headWords(types)
 	for i, t := range types {
 		b, err := encodeValue(t, values[i])
 		if err != nil {
 			return nil, fmt.Errorf("abi: arg %d: %w", i, err)
 		}
 		if t.IsDynamic() {
-			// Offsets are measured from the start of the parameters block, i.e.
-			// past the whole head, plus whatever tail has accumulated.
 			head = append(head, padLeft(new(big.Int).SetInt64(int64(headSize+len(tail))))...)
 			tail = append(tail, b...)
 			continue
@@ -222,6 +224,30 @@ func EncodeString(types []string, values []any) ([]byte, error) {
 		ts[i] = t
 	}
 	return Encode(ts, values)
+}
+
+// headWords is the number of 32-byte words a type list occupies in an encoding
+// head: one word per dynamic type (its offset pointer), and one word per member
+// for a static tuple or a fixed-length array.
+func headWords(types []Type) int {
+	n := 0
+	for _, t := range types {
+		n += typeHeadWords(t)
+	}
+	return n
+}
+
+func typeHeadWords(t Type) int {
+	if t.IsDynamic() {
+		return 1
+	}
+	switch {
+	case t.ArrayLen > 0:
+		return t.ArrayLen * typeHeadWords(t.Tuple[0])
+	case t.Base == "":
+		return headWords(t.Tuple)
+	}
+	return 1
 }
 
 func encodeValue(t Type, v any) ([]byte, error) {
