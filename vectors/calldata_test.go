@@ -226,6 +226,171 @@ func TestRouteCalldataVectors(t *testing.T) {
 	}
 }
 
+// exactOutFixture covers both exact-output shapes in one file: a single-pool
+// SWAP_EXACT_OUT_SINGLE swap and the two-hop SWAP_EXACT_OUT route, each under
+// UR 2.0 and 2.1.1. Exact output is a separate builder because the path names
+// the input side of each hop and the settle amount is a maximum, not a known
+// input.
+type exactOutFixture struct {
+	Source string `json:"source"`
+	Pool   struct {
+		Currency0    string `json:"currency0"`
+		Currency1    string `json:"currency1"`
+		Fee          uint32 `json:"fee"`
+		TickSpacing  int32  `json:"tickSpacing"`
+		Hooks        string `json:"hooks"`
+		SqrtRatioX96 string `json:"sqrtRatioX96"`
+		Liquidity    string `json:"liquidity"`
+		TickCurrent  int    `json:"tickCurrent"`
+	} `json:"pool"`
+	Swap struct {
+		ZeroForOne      bool   `json:"zeroForOne"`
+		AmountOut       string `json:"amountOut"`
+		AmountInMaximum string `json:"amountInMaximum"`
+		HookData        string `json:"hookData"`
+	} `json:"swap"`
+	Plan         string `json:"plan"`
+	Calldata     string `json:"calldata"`
+	PlanV211     string `json:"planV211"`
+	CalldataV211 string `json:"calldataV211"`
+	Route        struct {
+		Pools []struct {
+			Currency0    string `json:"currency0"`
+			Currency1    string `json:"currency1"`
+			Fee          uint32 `json:"fee"`
+			TickSpacing  int32  `json:"tickSpacing"`
+			Hooks        string `json:"hooks"`
+			SqrtRatioX96 string `json:"sqrtRatioX96"`
+			Liquidity    string `json:"liquidity"`
+			TickCurrent  int    `json:"tickCurrent"`
+		} `json:"pools"`
+		Input           string   `json:"input"`
+		Output          string   `json:"output"`
+		AmountOut       string   `json:"amountOut"`
+		AmountInMaximum string   `json:"amountInMaximum"`
+		Plan            string   `json:"plan"`
+		Calldata        string   `json:"calldata"`
+		MinHopPriceX36  []string `json:"minHopPriceX36"`
+		PlanV211        string   `json:"planV211"`
+		CalldataV211    string   `json:"calldataV211"`
+	} `json:"route"`
+	Value string `json:"value"`
+}
+
+func TestExactOutCalldataVectors(t *testing.T) {
+	b, err := os.ReadFile("../testdata/exact_out_calldata.json")
+	if err != nil {
+		t.Fatalf("read exact-out calldata (run scripts/gencalldata.sh): %v", err)
+	}
+	var f exactOutFixture
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatalf("parse exact-out calldata: %v", err)
+	}
+
+	// Single pool.
+	usdc, err := entities.NewToken(1, f.Pool.Currency0, "USDC", "USD Coin", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	weth, err := entities.NewToken(1, f.Pool.Currency1, "WETH", "Wrapped Ether", 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := entities.NewPool(usdc, weth, f.Pool.Fee, f.Pool.TickSpacing, f.Pool.Hooks,
+		mustBig(t, f.Pool.SqrtRatioX96), mustBig(t, f.Pool.Liquidity), f.Pool.TickCurrent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkExactOut(t, "single", func(version planner.URVersion) (string, string, string, error) {
+		mp, plan, err := uniswapv4sdk.BuildSwapExactOut(uniswapv4sdk.SwapExactOut{
+			Pool:            pool,
+			ZeroForOne:      f.Swap.ZeroForOne,
+			AmountOut:       mustBig(t, f.Swap.AmountOut),
+			AmountInMaximum: mustBig(t, f.Swap.AmountInMaximum),
+			RouterVersion:   version,
+		})
+		return planHex(plan), mp.Calldata, mp.Value, err
+	}, f.Plan, f.Calldata, f.PlanV211, f.CalldataV211, f.Value)
+
+	// Two-hop route.
+	pools := make([]*entities.Pool, len(f.Route.Pools))
+	for i, p := range f.Route.Pools {
+		pool, err := entities.NewPool(
+			routeCurrency(p.Currency0), routeCurrency(p.Currency1),
+			p.Fee, p.TickSpacing, p.Hooks,
+			mustBig(t, p.SqrtRatioX96), mustBig(t, p.Liquidity), p.TickCurrent,
+		)
+		if err != nil {
+			t.Fatalf("pool %d: %v", i, err)
+		}
+		pools[i] = pool
+	}
+	minHop := make([]*big.Int, len(f.Route.MinHopPriceX36))
+	for i, v := range f.Route.MinHopPriceX36 {
+		minHop[i] = mustBig(t, v)
+	}
+	checkExactOut(t, "route", func(version planner.URVersion) (string, string, string, error) {
+		r := uniswapv4sdk.RouteExactOut{
+			Pools:           pools,
+			Input:           routeCurrency(f.Route.Input),
+			AmountOut:       mustBig(t, f.Route.AmountOut),
+			AmountInMaximum: mustBig(t, f.Route.AmountInMaximum),
+			RouterVersion:   version,
+		}
+		if version == planner.V2_1_1 {
+			r.MinHopPriceX36 = minHop
+		}
+		mp, plan, err := uniswapv4sdk.BuildRouteSwapExactOut(r)
+		return planHex(plan), mp.Calldata, mp.Value, err
+	}, f.Route.Plan, f.Route.Calldata, f.Route.PlanV211, f.Route.CalldataV211, f.Value)
+}
+
+// checkExactOut runs one builder under both router versions and compares plan,
+// calldata and value against the fixture.
+func checkExactOut(t *testing.T, name string,
+	build func(planner.URVersion) (planHex, calldata, value string, err error),
+	plan, calldata, planV211, calldataV211, value string,
+) {
+	t.Helper()
+	for _, c := range []struct {
+		version        planner.URVersion
+		plan, calldata string
+	}{
+		{planner.V2_0, plan, calldata},
+		{planner.V2_1_1, planV211, calldataV211},
+	} {
+		gotPlan, gotCalldata, gotValue, err := build(c.version)
+		if err != nil {
+			t.Fatalf("%s %s: %v", name, c.version, err)
+		}
+		if gotPlan != c.plan {
+			t.Errorf("%s %s plan mismatch\n got %s\nwant %s", name, c.version, gotPlan, c.plan)
+		}
+		if gotCalldata != c.calldata {
+			t.Errorf("%s %s calldata mismatch\n got %s\nwant %s", name, c.version, gotCalldata, c.calldata)
+		}
+		if gotValue != value {
+			t.Errorf("%s %s value got %s want %s", name, c.version, gotValue, value)
+		}
+	}
+}
+
+func mustBig(t *testing.T, s string) *big.Int {
+	t.Helper()
+	n, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		t.Fatalf("bad integer %q", s)
+	}
+	return n
+}
+
+func planHex(p *planner.Plan) string {
+	if p == nil {
+		return ""
+	}
+	return p.EncodeHex()
+}
+
 // routeCurrency builds a currency from an address; decimals do not reach the
 // encoding, and the zero address is native ETH.
 func routeCurrency(addr string) entities.Currency {

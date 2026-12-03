@@ -32,6 +32,7 @@ router commands are in progress. See [Roadmap](#roadmap).
 | Universal Router command envelope | `router` | 5 envelopes |
 | Whole swap request | `BuildSwap` | 1 full calldata (2122 hex chars) |
 | Multi-hop route | `BuildRouteSwap` | 2-hop calldata, UR 2.0 and 2.1.1 |
+| Exact-output swap and route | `BuildSwapExactOut`, `BuildRouteSwapExactOut` | single + 2-hop calldata, UR 2.0 and 2.1.1 |
 | Execution on a mainnet fork | `forktest` | 100 USDC → WETH, real PoolManager |
 
 ## Usage
@@ -78,6 +79,23 @@ the router derives each hop's direction from the currencies in the path. Each
 `PathKey` carries the currency that hop produces, the pool's fee, tick spacing
 and hooks, and empty hook data.
 
+Exact output fixes the amount received and bounds what may be paid for it:
+
+```go
+mp, plan, err := uniswapv4sdk.BuildSwapExactOut(uniswapv4sdk.SwapExactOut{
+    Pool:            pool,
+    ZeroForOne:      true,
+    AmountOut:       big.NewInt(63_100_000_000_000_000), // exact WETH out
+    AmountInMaximum: big.NewInt(110_000_000),            // at most 110 USDC in
+})
+```
+
+`BuildRouteSwapExactOut` is the multi-hop equivalent. Its path is not the
+input's path reversed field for field: the reference's
+`encodeRouteToPath(route, true)` names each pool's **input** currency, while an
+exact-input path names each pool's output. The settle amount is the maximum,
+since the exact input is only known once the swap executes.
+
 Building the action bundle by hand, for anything the one-call helper does not
 cover:
 
@@ -116,6 +134,13 @@ parameter encoding and the outer `(bytes, bytes[])` layout are covered.
 `testdata/route_calldata.json` covers a two-hop `SWAP_EXACT_IN` route the same
 way, under both router ABIs. Its `path` is a dynamic array of dynamic structs,
 so it exercises the nested head layout a single swap does not.
+
+`testdata/exact_out_calldata.json` does the same for exact output: a
+single-pool `SWAP_EXACT_OUT_SINGLE` and the same two-hop route as
+`SWAP_EXACT_OUT`, under both ABIs. Besides checking the swap struct and the
+`minHopPriceX36` placement (a scalar for single, an array for a route), it pins
+the path semantics — exact output names each hop's input currency — and the
+bounded `SETTLE_ALL` amount.
 
 `testdata/swap_calldata.json` closes a gap those vectors cannot: replaying
 recorded parameters through the encoder only proves the two agree, not that the
@@ -169,7 +194,7 @@ addresses in the test are mainnet constants and need updating if that happens.
 - [ ] Positions: `MINT_POSITION`, `INCREASE_LIQUIDITY`, `DECREASE_LIQUIDITY`,
       `BURN_POSITION` via PositionManager, Permit2
 - [x] `SWAP_EXACT_IN` multi-hop route encoding (`BuildRouteSwap`, UR 2.0/2.1.1)
-- [ ] `SWAP_EXACT_OUT` / multi-hop exact-output encoding
+- [x] `SWAP_EXACT_OUT` / multi-hop exact-output encoding
 - [ ] Decoder: parse an existing execute() payload back into a plan
 
 ## License
