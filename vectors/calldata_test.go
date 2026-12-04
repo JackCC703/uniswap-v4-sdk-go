@@ -345,6 +345,79 @@ func TestExactOutCalldataVectors(t *testing.T) {
 	}, f.Route.Plan, f.Route.Calldata, f.Route.PlanV211, f.Route.CalldataV211, f.Value)
 }
 
+// exactOutRoute3Fixture is the three-hop exact-output route emitted by
+// scripts/gencalldata.js. It pins the path direction past the point where two
+// hops can still come out right by accident: with three pools of different
+// fee, tick spacing and hooks, the order the reference walks is unambiguous.
+type exactOutRoute3Fixture struct {
+	Source string `json:"source"`
+	Pools  []struct {
+		Currency0    string `json:"currency0"`
+		Currency1    string `json:"currency1"`
+		Fee          uint32 `json:"fee"`
+		TickSpacing  int32  `json:"tickSpacing"`
+		Hooks        string `json:"hooks"`
+		SqrtRatioX96 string `json:"sqrtRatioX96"`
+		Liquidity    string `json:"liquidity"`
+		TickCurrent  int    `json:"tickCurrent"`
+	} `json:"pools"`
+	Swap struct {
+		Input           string `json:"input"`
+		Output          string `json:"output"`
+		AmountOut       string `json:"amountOut"`
+		AmountInMaximum string `json:"amountInMaximum"`
+	} `json:"swap"`
+	Plan           string   `json:"plan"`
+	Calldata       string   `json:"calldata"`
+	MinHopPriceX36 []string `json:"minHopPriceX36"`
+	PlanV211       string   `json:"planV211"`
+	CalldataV211   string   `json:"calldataV211"`
+	Value          string   `json:"value"`
+}
+
+func TestExactOutRoute3Vectors(t *testing.T) {
+	b, err := os.ReadFile("../testdata/exact_out_route3.json")
+	if err != nil {
+		t.Fatalf("read three-hop exact-out calldata (run scripts/gencalldata.sh): %v", err)
+	}
+	var f exactOutRoute3Fixture
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatalf("parse three-hop exact-out calldata: %v", err)
+	}
+
+	pools := make([]*entities.Pool, len(f.Pools))
+	for i, p := range f.Pools {
+		pool, err := entities.NewPool(
+			routeCurrency(p.Currency0), routeCurrency(p.Currency1),
+			p.Fee, p.TickSpacing, p.Hooks,
+			mustBig(t, p.SqrtRatioX96), mustBig(t, p.Liquidity), p.TickCurrent,
+		)
+		if err != nil {
+			t.Fatalf("pool %d: %v", i, err)
+		}
+		pools[i] = pool
+	}
+	minHop := make([]*big.Int, len(f.MinHopPriceX36))
+	for i, v := range f.MinHopPriceX36 {
+		minHop[i] = mustBig(t, v)
+	}
+
+	checkExactOut(t, "route (3 hops)", func(version planner.URVersion) (string, string, string, error) {
+		r := uniswapv4sdk.RouteExactOut{
+			Pools:           pools,
+			Input:           routeCurrency(f.Swap.Input),
+			AmountOut:       mustBig(t, f.Swap.AmountOut),
+			AmountInMaximum: mustBig(t, f.Swap.AmountInMaximum),
+			RouterVersion:   version,
+		}
+		if version == planner.V2_1_1 {
+			r.MinHopPriceX36 = minHop
+		}
+		mp, plan, err := uniswapv4sdk.BuildRouteSwapExactOut(r)
+		return planHex(plan), mp.Calldata, mp.Value, err
+	}, f.Plan, f.Calldata, f.PlanV211, f.CalldataV211, f.Value)
+}
+
 // checkExactOut runs one builder under both router versions and compares plan,
 // calldata and value against the fixture.
 func checkExactOut(t *testing.T, name string,

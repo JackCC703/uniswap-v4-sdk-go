@@ -221,6 +221,13 @@ single-pool `SWAP_EXACT_OUT_SINGLE` and the same two-hop route as
 the path semantics — exact output names each hop's input currency — and the
 bounded `SETTLE_ALL` amount.
 
+`testdata/exact_out_route3.json` pushes that to three hops through pools with
+different fee, tick spacing and hooks, where a wrong path direction can no
+longer still come out valid. It also records the decoded action list, so the
+settle amount (`amountInMaximum`, on the input) and the take amount (`0`, the
+full-open-delta sentinel, on the output) can be read without decoding the
+plan.
+
 `quoter/testdata/` holds ethers-encoded calldata for a 100 USDC single-pool
 quote and the USDC→DAI→USDT path, which were then executed against the mainnet
 V4Quoter to confirm the encoding is what the deployed contract expects. The Go
