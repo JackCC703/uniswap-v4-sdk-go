@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>uniswap-v4-sdk-go — Uniswap v4 in Go, byte-identical to the TypeScript SDK</title>
+<meta name="description" content="A native Go SDK for Uniswap v4. Builds swap, route and position calldata with no Node process, checked byte for byte against the TypeScript SDK and executed on a mainnet fork.">
+<style>
+  :root {
+    --ink: #101418;
+    --ink-soft: #4a5560;
+    --ink-faint: #7b8794;
+    --paper: #fbfaf7;
+    --rule: #ddd9cf;
+    --rule-soft: #ebe7dd;
+    --code-bg: #14181d;
+    --code-fg: #e8e4da;
+    --accent: #b4471f;
+    --pass: #2f6b3f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e8e4da;
+      --ink-soft: #a8b0b8;
+      --ink-faint: #7d878f;
+      --paper: #101418;
+      --rule: #2a3138;
+      --rule-soft: #1c2228;
+      --code-bg: #080b0e;
+      --code-fg: #e8e4da;
+      --accent: #e58a5e;
+      --pass: #7fbe8f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.6 ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    padding: 0 1.25rem;
+  }
+  .wrap { max-width: 46rem; margin: 0 auto; padding: 4.5rem 0 5rem; }
+  header { border-bottom: 1px solid var(--rule); padding-bottom: 2rem; margin-bottom: 2.5rem; }
+  h1 {
+    font: 600 1.65rem/1.2 ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    letter-spacing: -0.01em;
+    margin: 0 0 0.85rem;
+  }
+  .lede { font-size: 1.15rem; margin: 0 0 1.1rem; max-width: 38rem; }
+  .lede em { font-style: italic; }
+  .meta {
+    font: 0.8rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--ink-faint);
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem;
+  }
+  .meta a { color: var(--ink-soft); }
+  h2 {
+    font: 600 0.78rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--ink-faint);
+    margin: 3rem 0 1.1rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--rule-soft);
+  }
+  p { margin: 0 0 1rem; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:hover { text-decoration-thickness: 2px; }
+  code {
+    font: 0.875em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--rule-soft);
+    padding: 0.12em 0.35em;
+    border-radius: 2px;
+  }
+  pre {
+    background: var(--code-bg);
+    color: var(--code-fg);
+    padding: 1rem 1.15rem;
+    overflow-x: auto;
+    border-radius: 3px;
+    font: 0.85rem/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    margin: 0 0 1rem;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
+  pre .c { color: #8b949e; }
+  pre .p { color: #e58a5e; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 1rem; font-size: 0.94rem; }
+  th {
+    text-align: left;
+    font: 600 0.72rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--ink-faint);
+    padding: 0 0.75rem 0.55rem 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  td { padding: 0.55rem 0.75rem 0.55rem 0; border-bottom: 1px solid var(--rule-soft); vertical-align: top; }
+  td:first-child { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86rem; }
+  .ok { color: var(--pass); font-variant-numeric: tabular-nums; }
+  .grid { display: grid; gap: 1.4rem 2rem; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+  .grid h3 {
+    font: 600 0.92rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    margin: 0 0 0.4rem;
+  }
+  .grid p { font-size: 0.94rem; color: var(--ink-soft); margin: 0; }
+  ul { margin: 0 0 1rem; padding-left: 1.1rem; }
+  li { margin-bottom: 0.45rem; }
+  li::marker { color: var(--ink-faint); }
+  .note {
+    border-left: 2px solid var(--rule);
+    padding: 0.1rem 0 0.1rem 1rem;
+    color: var(--ink-soft);
+    font-size: 0.94rem;
+  }
+  footer {
+    margin-top: 4rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--rule);
+    font: 0.8rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--ink-faint);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>uniswap-v4-sdk-go</h1>
+  <p class="lede">A native Go SDK for Uniswap v4. It builds the calldata — swap, route, quote, position — with no Node process in the loop, and it is checked <em>byte for byte</em> against the TypeScript SDK that Uniswap ships.</p>
+  <div class="meta">
+    <span>Go 1.26</span>
+    <span>MIT</span>
+    <span>pre-1.0</span>
+    <a href="https://github.com/JackCC703/uniswap-v4-sdk-go">github.com/JackCC703/uniswap-v4-sdk-go</a>
+  </div>
+</header>
+
+<pre><code>go get github.com/JackCC703/uniswap-v4-sdk-go</code></pre>
+
+<h2>Why this exists</h2>
+
+<p>v4 calldata is an ABI encoding wrapped in another ABI encoding: a v4 action bundle, inside a <code>V4_SWAP</code> command, inside Universal Router's <code>execute()</code>. The action bundle packs an <code>Actions</code> byte string next to an <code>abi.encode</code> of the parameters, so one wrong offset encodes cleanly, compiles, ships — and then either reverts or settles the wrong delta. There is no type error to catch it.</p>
+
+<p>Teams writing Go backends either embed a Node process to call the TypeScript SDK, or reimplement the encoding themselves. This is the reference port instead, with the comparison built into the test suite.</p>
+
+<h2>Coverage</h2>
+
+<table>
+  <thead>
+    <tr><th>Area</th><th>Package</th><th>Checked against</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>tick ↔ sqrt-ratio</td><td>mathx</td><td>14 ticks, 6 inverse cases</td></tr>
+    <tr><td>sqrt-price deltas</td><td>mathx</td><td>3 pool shapes × 8 formulas</td></tr>
+    <tr><td>currency order, native ETH</td><td>entities</td><td>4 pool keys</td></tr>
+    <tr><td>PoolKey, PoolId</td><td>entities</td><td>4 keccak IDs</td></tr>
+    <tr><td>hook permission bits</td><td>entities</td><td>5 hook addresses</td></tr>
+    <tr><td>ABI encoding</td><td>abi</td><td>5 encodings</td></tr>
+    <tr><td>v4 actions</td><td>planner</td><td>5 plans</td></tr>
+    <tr><td>UR command envelope</td><td>router</td><td>5 envelopes</td></tr>
+    <tr><td>whole swap</td><td>BuildSwap</td><td>1 full calldata</td></tr>
+    <tr><td>multi-hop exact-in</td><td>BuildRouteSwap</td><td>2-hop, UR 2.0 + 2.1.1</td></tr>
+    <tr><td>exact-out, single and route</td><td>BuildSwapExactOut</td><td>UR 2.0 + 2.1.1</td></tr>
+    <tr><td>pool state reads</td><td>stateview</td><td>slot0, liquidity, fees, growth</td></tr>
+    <tr><td>quotes</td><td>quoter</td><td>V4Quoter, live mainnet</td></tr>
+    <tr><td>position amounts</td><td>entities.Position</td><td>mint and burn, both directions</td></tr>
+    <tr><td>positions</td><td>positions</td><td>mint, increase, decrease, burn, collect</td></tr>
+    <tr><td>execution</td><td>forktest</td><td>anvil fork, real router</td></tr>
+  </tbody>
+</table>
+
+<h2>How it is checked</h2>
+
+<div class="grid">
+  <div>
+    <h3>Differential fixtures</h3>
+    <p>Every fixture in <code>testdata/</code> is generated by the TypeScript SDK, never by this package. The pinned versions live in the generator scripts, so a regeneration is a reviewed diff rather than a silent upstream change.</p>
+  </div>
+  <div>
+    <h3>Re-encode, then compare bytes</h3>
+    <p>The vector tests decode each recorded plan and re-encode it with the Go encoder. That covers the per-action parameter layout and the outer <code>(bytes, bytes[])</code> shape, not just the values.</p>
+  </div>
+  <div>
+    <h3>Execute on a fork</h3>
+    <p>A copy of the encoding can be wrong about what the reference <em>means</em>. <code>forktest</code> starts anvil against a mainnet RPC and submits the calldata to the deployed Universal Router and PositionManager, then asserts the deltas.</p>
+  </div>
+</div>
+
+<h2>Usage</h2>
+
+<pre><code>pool, err := entities.NewPool(
+    entities.Ether, usdc,   <span class="c">// order does not matter</span>
+    500, 10,                <span class="c">// fee, tickSpacing</span>
+    entities.AddressZero,   <span class="c">// hooks</span>
+    sqrtRatioX96, liquidity, tickCurrent,
+)
+
+mp, plan, err := uniswapv4sdk.BuildSwap(uniswapv4sdk.Swap{
+    Pool:         pool,
+    ZeroForOne:   true,
+    AmountIn:     big.NewInt(1e15),
+    AmountOutMin: big.NewInt(2_000_000),
+})
+<span class="c">// mp.Calldata -&gt; execute(bytes,bytes[]), mp.Value -&gt; msg.value</span></code></pre>
+
+<p>The sender is both payer and recipient: <code>SETTLE_ALL</code> pulls the input through Permit2 and <code>TAKE_ALL</code> pays the output back to the same address. There is no recipient parameter, in this SDK or in the action itself.</p>
+
+<h2>Status</h2>
+
+<ul>
+  <li><span class="ok">done</span> — core math, entities, ABI encoder, planner, Universal Router envelope</li>
+  <li><span class="ok">done</span> — exact-in and exact-out swaps, single pool and multi-hop, UR 2.0 and 2.1.1</li>
+  <li><span class="ok">done</span> — StateView reads and V4Quoter quotes</li>
+  <li><span class="ok">done</span> — PositionManager: mint, increase, decrease, burn, collect, Permit2 batch</li>
+  <li>open — exact-output quotes, local swap math from StateView state</li>
+  <li>open — decoder: parse an existing <code>execute()</code> payload back into a plan</li>
+</ul>
+
+<p class="note">Pre-1.0 and built in the open. The API surface may still move; the encoding does not, because it is pinned to fixtures.</p>
+
+<footer>
+  MIT licensed. <a href="https://github.com/JackCC703/uniswap-v4-sdk-go">Source</a> · <a href="https://pkg.go.dev/github.com/JackCC703/uniswap-v4-sdk-go">pkg.go.dev</a>
+</footer>
+
+</div>
+</body>
+</html>
