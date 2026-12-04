@@ -15,10 +15,11 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 npm init -y >/dev/null
 npm install --silent \
-  @uniswap/v4-sdk@latest \
-  @uniswap/universal-router-sdk@latest \
-  @uniswap/sdk-core@latest \
-  ethers@^5.7.2 jsbi@^4
+  @uniswap/v4-sdk@2.4.7 \
+  @uniswap/universal-router-sdk@5.17.0 \
+  @uniswap/sdk-core@7.22.0 \
+  @uniswap/v3-sdk@3.31.11 \
+  ethers@5.7.2 jsbi@3.2.5
 
 # genvectors.js writes to <cwd>/testdata; run it from the scratch dir and copy.
 cp "$here/genvectors.js" ./genvectors.js

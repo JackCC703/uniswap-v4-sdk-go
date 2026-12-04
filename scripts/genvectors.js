@@ -9,6 +9,7 @@ const { Actions, Pool, Route, Trade, V4Planner, Hook, V4PositionPlanner, URVersi
 const { encodeSqrtRatioX96, TickMath, SqrtPriceMath, nearestUsableTick } = require('@uniswap/v3-sdk')
 const { CommandType, RoutePlanner } = require('@uniswap/universal-router-sdk')
 const { defaultAbiCoder } = require('ethers/lib/utils')
+const JSBI = require('jsbi')
 const fs = require('fs')
 const path = require('path')
 
@@ -25,40 +26,46 @@ out.tickMath = ticks.map((tick) => ({
   sqrtRatioX96: TickMath.getSqrtRatioAtTick(tick).toString(),
 }))
 
+// These stay JSBI: v3-sdk's getTickAtSqrtRatio compares its argument against
+// MAX_SQRT_RATIO without converting it first, so a decimal string fails the
+// invariant and the call throws for every input. Stringify only the output.
 const ratios = [
-  TickMath.MIN_SQRT_RATIO.toString(),
-  TickMath.getSqrtRatioAtTick(-500000).toString(),
-  TickMath.getSqrtRatioAtTick(-1).toString(),
-  encodeSqrtRatioX96(1, 1).toString(),
-  TickMath.getSqrtRatioAtTick(1).toString(),
-  TickMath.getSqrtRatioAtTick(400000).toString(),
+  TickMath.MIN_SQRT_RATIO,
+  TickMath.getSqrtRatioAtTick(-500000),
+  TickMath.getSqrtRatioAtTick(-1),
+  encodeSqrtRatioX96(1, 1),
+  TickMath.getSqrtRatioAtTick(1),
+  TickMath.getSqrtRatioAtTick(400000),
 ]
 out.tickAtSqrtRatio = ratios.map((r) => ({
-  sqrtRatioX96: r,
+  sqrtRatioX96: r.toString(),
   tick: TickMath.getTickAtSqrtRatio(r),
 }))
 
 // --- SqrtPriceMath ---------------------------------------------------------
-const liquidity = '1000000000000000000' // 1e18
+// SqrtPriceMath left-shifts these without converting, so they have to be JSBI
+// already. Strings throw "x.__digit is not a function", not a clean error.
+const liquidity = JSBI.BigInt('1000000000000000000') // 1e18
+const amountIn = JSBI.BigInt('1000000')
 out.sqrtPrice = []
 const sqrtPairs = [
-  [encodeSqrtRatioX96(1, 1).toString(), encodeSqrtRatioX96(2, 1).toString()],
-  [TickMath.getSqrtRatioAtTick(-1000).toString(), TickMath.getSqrtRatioAtTick(1000).toString()],
-  ['79228162514264337593543950336', '7922816251426433759354395033'],
+  [encodeSqrtRatioX96(1, 1), encodeSqrtRatioX96(2, 1)],
+  [TickMath.getSqrtRatioAtTick(-1000), TickMath.getSqrtRatioAtTick(1000)],
+  [JSBI.BigInt('79228162514264337593543950336'), JSBI.BigInt('7922816251426433759354395033')],
 ]
 for (const [a, b] of sqrtPairs) {
   out.sqrtPrice.push({
-    sqrtRatioAX96: a,
-    sqrtRatioBX96: b,
-    liquidity,
+    sqrtRatioAX96: a.toString(),
+    sqrtRatioBX96: b.toString(),
+    liquidity: liquidity.toString(),
     amount0Up: SqrtPriceMath.getAmount0Delta(a, b, liquidity, true).toString(),
     amount0Down: SqrtPriceMath.getAmount0Delta(a, b, liquidity, false).toString(),
     amount1Up: SqrtPriceMath.getAmount1Delta(a, b, liquidity, true).toString(),
     amount1Down: SqrtPriceMath.getAmount1Delta(a, b, liquidity, false).toString(),
-    nextFromInput0: SqrtPriceMath.getNextSqrtPriceFromInput(a, liquidity, '1000000', true).toString(),
-    nextFromInput1: SqrtPriceMath.getNextSqrtPriceFromInput(a, liquidity, '1000000', false).toString(),
-    nextFromOutput0: SqrtPriceMath.getNextSqrtPriceFromOutput(a, liquidity, '1000000', true).toString(),
-    nextFromOutput1: SqrtPriceMath.getNextSqrtPriceFromOutput(a, liquidity, '1000000', false).toString(),
+    nextFromInput0: SqrtPriceMath.getNextSqrtPriceFromInput(a, liquidity, amountIn, true).toString(),
+    nextFromInput1: SqrtPriceMath.getNextSqrtPriceFromInput(a, liquidity, amountIn, false).toString(),
+    nextFromOutput0: SqrtPriceMath.getNextSqrtPriceFromOutput(a, liquidity, amountIn, true).toString(),
+    nextFromOutput1: SqrtPriceMath.getNextSqrtPriceFromOutput(a, liquidity, amountIn, false).toString(),
   })
 }
 
@@ -163,7 +170,9 @@ const plans = []
   })
   const planner = new V4Planner()
   planner.addTrade(trade, new Percent(1, 100))
-  planner.addSettlePair(USDC, WETH)
+  // addSettlePair existed only in older v4-sdk releases; SETTLE_PAIR by hand
+  // produces the same action and params.
+  planner.addAction(Actions.SETTLE_PAIR, [USDC.address, WETH.address])
   plans.push({ name: 'hook-pool-settle-pair', ur: '2.0', ...planToJSON(planner) })
 }
 
@@ -228,7 +237,9 @@ out.abi = abiTypes.map((types, i) => {
   }
 })
 
-const dir = path.join(__dirname, '..', 'testdata')
+// Next to the script, so genvectors.sh can copy it out of its scratch dir and
+// running it in place also works.
+const dir = path.join(__dirname, 'testdata')
 fs.mkdirSync(dir, { recursive: true })
 fs.writeFileSync(path.join(dir, 'vectors.json'), JSON.stringify(out, null, 2))
 console.log('wrote', path.join(dir, 'vectors.json'))

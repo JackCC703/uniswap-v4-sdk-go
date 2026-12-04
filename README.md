@@ -247,10 +247,11 @@ Regenerate after a dependency bump:
 ```sh
 ./scripts/genvectors.sh
 ./scripts/gencalldata.sh
+./scripts/genpositions.sh
 ```
 
 Review the diff before committing it: the fixtures are only useful if they are
-actually reference output. `gencalldata.sh` pins its SDK versions; change the
+actually reference output. Each script pins its SDK versions; change the
 pins deliberately, in the same commit as the fixture they regenerate.
 
 ```sh
