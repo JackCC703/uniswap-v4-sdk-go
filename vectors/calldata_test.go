@@ -1,6 +1,7 @@
 package vectors_test
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"os"
@@ -471,4 +472,216 @@ func routeCurrency(addr string) entities.Currency {
 		return entities.Ether
 	}
 	return entities.MustToken(1, addr, "T", "Token", 18)
+}
+
+// exactInRoute3Fixture is the exact-input mirror of exactOutRoute3Fixture: the
+// same three pools in the same order, swapped in the other direction. Read side
+// by side the two pin the one thing that separates them — which currency each
+// hop's PathKey names. Exact input names what the hop produces (WETH, DAI,
+// USDT); exact output names what enters it (USDC, WETH, DAI). Neither is the
+// other reversed.
+type exactInRoute3Fixture struct {
+	Source string `json:"source"`
+	Pools  []struct {
+		Currency0    string `json:"currency0"`
+		Currency1    string `json:"currency1"`
+		Fee          uint32 `json:"fee"`
+		TickSpacing  int32  `json:"tickSpacing"`
+		Hooks        string `json:"hooks"`
+		SqrtRatioX96 string `json:"sqrtRatioX96"`
+		Liquidity    string `json:"liquidity"`
+		TickCurrent  int    `json:"tickCurrent"`
+	} `json:"pools"`
+	Swap struct {
+		Input            string `json:"input"`
+		Output           string `json:"output"`
+		AmountIn         string `json:"amountIn"`
+		AmountOutMinimum string `json:"amountOutMinimum"`
+	} `json:"swap"`
+	Path           []pathKeyFixture `json:"path"`
+	Plan           string           `json:"plan"`
+	Calldata       string           `json:"calldata"`
+	MinHopPriceX36 []string         `json:"minHopPriceX36"`
+	PlanV211       string           `json:"planV211"`
+	CalldataV211   string           `json:"calldataV211"`
+	Value          string           `json:"value"`
+}
+
+type pathKeyFixture struct {
+	IntermediateCurrency string `json:"intermediateCurrency"`
+	Fee                  uint32 `json:"fee"`
+	TickSpacing          int32  `json:"tickSpacing"`
+	Hooks                string `json:"hooks"`
+	HookData             string `json:"hookData"`
+}
+
+func TestExactInRoute3Vectors(t *testing.T) {
+	b, err := os.ReadFile("../testdata/exact_in_route3.json")
+	if err != nil {
+		t.Fatalf("read three-hop exact-in calldata (run scripts/gencalldata.sh): %v", err)
+	}
+	var f exactInRoute3Fixture
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatalf("parse three-hop exact-in calldata: %v", err)
+	}
+
+	// The path the reference emitted is also the answer this test is about: if
+	// the Go builder named the wrong side of a hop, the comparison below would
+	// fail, but this check says which hop and which currency.
+	want := []string{
+		"0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+		"0x6B175474E89094C44Da98b954EedeAC495271d0F",
+		"0xdAC17F958D2ee523a2206206994597C13D831ec7",
+	}
+	if len(f.Path) != len(want) {
+		t.Fatalf("fixture path has %d keys, want %d", len(f.Path), len(want))
+	}
+	for i, k := range f.Path {
+		if !strings.EqualFold(k.IntermediateCurrency, want[i]) {
+			t.Errorf("fixture path[%d] names %s, want %s", i, k.IntermediateCurrency, want[i])
+		}
+	}
+
+	pools := make([]*entities.Pool, len(f.Pools))
+	for i, p := range f.Pools {
+		pool, err := entities.NewPool(
+			routeCurrency(p.Currency0), routeCurrency(p.Currency1),
+			p.Fee, p.TickSpacing, p.Hooks,
+			mustBig(t, p.SqrtRatioX96), mustBig(t, p.Liquidity), p.TickCurrent,
+		)
+		if err != nil {
+			t.Fatalf("pool %d: %v", i, err)
+		}
+		pools[i] = pool
+	}
+	minHop := make([]*big.Int, len(f.MinHopPriceX36))
+	for i, v := range f.MinHopPriceX36 {
+		minHop[i] = mustBig(t, v)
+	}
+
+	for _, c := range []struct {
+		version        planner.URVersion
+		plan, calldata string
+	}{
+		{planner.V2_0, f.Plan, f.Calldata},
+		{planner.V2_1_1, f.PlanV211, f.CalldataV211},
+	} {
+		r := uniswapv4sdk.Route{
+			Pools:         pools,
+			Input:         routeCurrency(f.Swap.Input),
+			AmountIn:      mustBig(t, f.Swap.AmountIn),
+			AmountOutMin:  mustBig(t, f.Swap.AmountOutMinimum),
+			RouterVersion: c.version,
+		}
+		if c.version == planner.V2_1_1 {
+			r.MinHopPriceX36 = minHop
+		}
+		mp, plan, err := uniswapv4sdk.BuildRouteSwap(r)
+		if err != nil {
+			t.Fatalf("%s: %v", c.version, err)
+		}
+		if got := planHex(plan); got != c.plan {
+			t.Errorf("%s plan mismatch\n got %s\nwant %s", c.version, got, c.plan)
+		}
+		if mp.Calldata != c.calldata {
+			t.Errorf("%s calldata mismatch\n got %s\nwant %s", c.version, mp.Calldata, c.calldata)
+		}
+		if mp.Value != f.Value {
+			t.Errorf("%s value got %s want %s", c.version, mp.Value, f.Value)
+		}
+	}
+}
+
+// hookedPoolFixture covers a PoolKey followed by a non-empty hookData.
+//
+// The offset base is already pinned by swap_calldata.json and abi_test.go: an
+// empty hookData still writes its offset word, so a head that miscounts the
+// tuple's members fails there too. What this fixture adds is the payload. With
+// zero hook bytes, dropping the field from the builder (nil instead of the
+// caller's slice) produces the same encoding and goes unnoticed; with 64 bytes
+// it changes the calldata, which is the case a hook that reads its data needs.
+// Verified by mutation: nil-ing HookData passes swap_calldata.json and fails
+// here.
+type hookedPoolFixture struct {
+	Source string `json:"source"`
+	Pool   struct {
+		Currency0    string `json:"currency0"`
+		Currency1    string `json:"currency1"`
+		Fee          uint32 `json:"fee"`
+		TickSpacing  int32  `json:"tickSpacing"`
+		Hooks        string `json:"hooks"`
+		SqrtRatioX96 string `json:"sqrtRatioX96"`
+		Liquidity    string `json:"liquidity"`
+		TickCurrent  int    `json:"tickCurrent"`
+	} `json:"pool"`
+	Swap struct {
+		ZeroForOne   bool   `json:"zeroForOne"`
+		AmountIn     string `json:"amountIn"`
+		AmountOutMin string `json:"amountOutMin"`
+		HookData     string `json:"hookData"`
+	} `json:"swap"`
+	Plan         string `json:"plan"`
+	Calldata     string `json:"calldata"`
+	PlanV211     string `json:"planV211"`
+	CalldataV211 string `json:"calldataV211"`
+	Value        string `json:"value"`
+}
+
+func TestHookedPoolHookDataVectors(t *testing.T) {
+	b, err := os.ReadFile("../testdata/hooked_pool_hookdata.json")
+	if err != nil {
+		t.Fatalf("read hooked-pool calldata (run scripts/gencalldata.sh): %v", err)
+	}
+	var f hookedPoolFixture
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatalf("parse hooked-pool calldata: %v", err)
+	}
+
+	hookData, err := hex.DecodeString(strings.TrimPrefix(f.Swap.HookData, "0x"))
+	if err != nil {
+		t.Fatalf("bad hookData %q: %v", f.Swap.HookData, err)
+	}
+	// A non-empty hookData is the whole point of this fixture: with zero bytes
+	// the buffer's length word is 0 and the pointer is never followed.
+	if len(hookData) != 64 {
+		t.Fatalf("hookData is %d bytes, want 64 (address, uint256)", len(hookData))
+	}
+
+	pool, err := entities.NewPool(
+		routeCurrency(f.Pool.Currency0), routeCurrency(f.Pool.Currency1),
+		f.Pool.Fee, f.Pool.TickSpacing, f.Pool.Hooks,
+		mustBig(t, f.Pool.SqrtRatioX96), mustBig(t, f.Pool.Liquidity), f.Pool.TickCurrent,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		version        planner.URVersion
+		plan, calldata string
+	}{
+		{planner.V2_0, f.Plan, f.Calldata},
+		{planner.V2_1_1, f.PlanV211, f.CalldataV211},
+	} {
+		mp, plan, err := uniswapv4sdk.BuildSwap(uniswapv4sdk.Swap{
+			Pool:          pool,
+			ZeroForOne:    f.Swap.ZeroForOne,
+			AmountIn:      mustBig(t, f.Swap.AmountIn),
+			AmountOutMin:  mustBig(t, f.Swap.AmountOutMin),
+			HookData:      hookData,
+			RouterVersion: c.version,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", c.version, err)
+		}
+		if got := planHex(plan); got != c.plan {
+			t.Errorf("%s plan mismatch\n got %s\nwant %s", c.version, got, c.plan)
+		}
+		if mp.Calldata != c.calldata {
+			t.Errorf("%s calldata mismatch\n got %s\nwant %s", c.version, mp.Calldata, c.calldata)
+		}
+		if mp.Value != f.Value {
+			t.Errorf("%s value got %s want %s", c.version, mp.Value, f.Value)
+		}
+	}
 }
