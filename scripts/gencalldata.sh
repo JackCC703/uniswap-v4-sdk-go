@@ -26,9 +26,12 @@ cp "$here/gencalldata.js" ./gencalldata.js
 mkdir -p testdata
 node gencalldata.js
 cp testdata/swap_calldata.json testdata/route_calldata.json \
-  testdata/exact_out_calldata.json testdata/exact_out_route3.json "$repo/testdata/"
+  testdata/exact_out_calldata.json testdata/exact_out_route3.json \
+  testdata/exact_in_route3.json testdata/hooked_pool_hookdata.json "$repo/testdata/"
 
 echo "wrote $repo/testdata/swap_calldata.json"
 echo "wrote $repo/testdata/route_calldata.json"
 echo "wrote $repo/testdata/exact_out_calldata.json"
 echo "wrote $repo/testdata/exact_out_route3.json"
+echo "wrote $repo/testdata/exact_in_route3.json"
+echo "wrote $repo/testdata/hooked_pool_hookdata.json"
