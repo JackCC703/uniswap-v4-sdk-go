@@ -15,8 +15,9 @@ go get github.com/JackCC703/uniswap-v4-sdk-go
 
 ## Status
 
-Early. The v4 swap path works end to end; positions, quoting and the remaining
-router commands are in progress. See [Roadmap](#roadmap).
+Early. Swaps, routes, exact-input quoting and positions work end to end, each
+checked against the TS SDK in CI. Exact-output quotes, local swap math and the
+decoder are still to come. See [Roadmap](#roadmap).
 
 ## What works
 
